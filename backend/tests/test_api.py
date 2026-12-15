@@ -1,12 +1,16 @@
 """Integration tests for the REST API (uses an SQLite database)."""
 import os
+from io import BytesIO
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import Job, User
 from app.security import hash_password
+from app.routers import auth as auth_router
+from app.config import settings
 
 client = TestClient(app)
 RESUME = (
@@ -71,6 +75,15 @@ def test_health():
     assert res.json()["status"] == "ok"
 
 
+def test_public_stats_are_database_backed():
+    response = client.get("/api/public/stats")
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["open_jobs"] == 1
+    assert stats["candidates"] == 0
+    assert stats["resume_analyses"] == 0
+
+
 def test_duplicate_registration_rejected():
     payload = {"full_name": "Dup User", "email": "dup@example.com", "password": "Password123"}
     res1 = client.post("/api/auth/register", json=payload)
@@ -86,13 +99,35 @@ def test_wrong_password_rejected():
     assert res.status_code == 401
 
 
+def test_password_recovery_uses_expiring_signed_link_and_invalidates_it(monkeypatch):
+    client.post("/api/auth/register", json={"full_name": "Recovery User", "email": "recovery@example.com", "password": "Password123"})
+    sent = {}
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test")
+    monkeypatch.setattr(settings, "smtp_from_email", "noreply@example.test")
+    monkeypatch.setattr(settings, "public_app_url", "https://hajobema.example")
+    monkeypatch.setattr(auth_router, "_send_reset_email", lambda email, link: sent.update(email=email, link=link))
+
+    requested = client.post("/api/auth/password-reset/request", json={"email": "recovery@example.com"})
+    assert requested.status_code == 202
+    assert requested.json()["message"].startswith("If an account exists")
+    assert sent["email"] == "recovery@example.com"
+    assert sent["link"].startswith("https://hajobema.example/forgot-password?token=")
+    token = sent["link"].split("token=", 1)[1]
+
+    reset = client.post("/api/auth/password-reset/confirm", json={"token": token, "new_password": "NewPassword456"})
+    assert reset.status_code == 200
+    assert client.post("/api/auth/password-reset/confirm", json={"token": token, "new_password": "AnotherPassword789"}).status_code == 400
+    assert client.post("/api/auth/login", data={"username": "recovery@example.com", "password": "Password123"}).status_code == 401
+    assert client.post("/api/auth/login", data={"username": "recovery@example.com", "password": "NewPassword456"}).status_code == 200
+
+
 def test_upload_requires_auth():
     res = client.post("/api/resumes/upload", files={"file": ("cv.txt", RESUME)})
     assert res.status_code == 401
 
 
 def test_upload_and_analyze_resume():
-    res = client.post("/api/resumes/upload", files={"file": ("cv.txt", RESUME)}, headers=auth_headers())
+    res = client.post("/api/resumes/upload", files={"file": ("cv.txt", RESUME)}, data={"consent_given": "true"}, headers=auth_headers())
     assert res.status_code == 201
     body = res.json()
     assert "python" in body["skills"]
@@ -116,14 +151,14 @@ def test_job_creation_parses_skills_and_experience_from_description():
 
 
 def test_unsupported_file_type():
-    res = client.post("/api/resumes/upload", files={"file": ("cv.exe", b"x" * 400)}, headers=auth_headers())
+    res = client.post("/api/resumes/upload", files={"file": ("cv.exe", b"x" * 400)}, data={"consent_given": "true"}, headers=auth_headers())
     assert res.status_code == 415
 
 
 def test_recommendations_and_job_save():
     headers = auth_headers()
     # Upload resume
-    upload_res = client.post("/api/resumes/upload", files={"file": ("cv.txt", RESUME)}, headers=headers)
+    upload_res = client.post("/api/resumes/upload", files={"file": ("cv.txt", RESUME)}, data={"consent_given": "true"}, headers=headers)
     assert upload_res.status_code == 201
     resume_id = upload_res.json()["id"]
 
@@ -173,3 +208,107 @@ def test_recommendations_and_job_save():
     saved_res = client.get("/api/jobs/saved/me", headers=headers)
     assert saved_res.status_code == 200
     assert any(j["id"] == first_job_id for j in saved_res.json())
+
+
+def test_pdf_report_download_contains_saved_analysis_and_job_matches():
+    headers = auth_headers()
+    uploaded = client.post(
+        "/api/resumes/upload",
+        files={"file": ("verified-cv.txt", RESUME)},
+        data={"consent_given": "true"},
+        headers=headers,
+    )
+    assert uploaded.status_code == 201
+    resume_id = uploaded.json()["id"]
+
+    # Exercise page overflow handling with a long real job description field.
+    db = SessionLocal()
+    job = db.query(Job).first()
+    job.description = (job.description + " Role responsibilities include building reliable services. ") * 500
+    db.commit()
+    db.close()
+
+    response = client.get(f"/api/resumes/{resume_id}/report.pdf", headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert "attachment" in response.headers["content-disposition"]
+    assert ".pdf" in response.headers["content-disposition"]
+    assert response.content.startswith(b"%PDF-")
+
+    reader = PdfReader(BytesIO(response.content))
+    assert len(reader.pages) > 1
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Test User" in extracted
+    assert "verified-cv.txt" in extracted
+    assert "ATS score" in extracted
+    assert "python" in extracted.lower()
+    assert "Junior Python Backend Developer" in extracted
+    assert "Matched skills" in extracted
+
+    # A valid token for another account cannot access this resume report.
+    client.post(
+        "/api/auth/register",
+        json={"full_name": "Other User", "email": "other@example.com", "password": "Password123"},
+    )
+    other_login = client.post("/api/auth/login", data={"username": "other@example.com", "password": "Password123"})
+    other_headers = {"Authorization": f"Bearer {other_login.json()['access_token']}"}
+    denied = client.get(f"/api/resumes/{resume_id}/report.pdf", headers=other_headers)
+    assert denied.status_code == 404
+
+
+def test_admin_and_candidate_dashboard_permissions_and_real_stats():
+    candidate_headers = auth_headers()
+    candidate = client.get("/api/auth/me", headers=candidate_headers).json()
+    admin_login = client.post("/api/auth/login", data={"username": "admin@example.com", "password": "Admin12345"})
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    assert client.get("/api/admin/overview").status_code == 401
+    assert client.get("/api/admin/overview", headers=candidate_headers).status_code == 403
+    assert client.get("/api/candidate/dashboard", headers=admin_headers).status_code == 403
+
+    overview = client.get("/api/admin/overview", headers=admin_headers)
+    assert overview.status_code == 200
+    metrics = overview.json()
+    assert metrics["total_candidates"] >= 1
+    assert metrics["total_administrators"] >= 1
+    assert metrics["total_resume_analyses"] >= 1
+    assert metrics["total_job_recommendations"] >= 1
+
+    performers = client.get("/api/admin/top-performers", headers=admin_headers)
+    assert performers.status_code == 200
+    ranked_candidate = next(item for item in performers.json()["items"] if item["candidate_id"] == candidate["id"])
+    assert ranked_candidate["profile_completion"] >= 50
+    assert ranked_candidate["completed_analyses"] >= 1
+    assert "email" not in ranked_candidate
+    assert "protected characteristics" in performers.json()["ranking_method"].lower()
+
+    candidate_dashboard = client.get("/api/candidate/dashboard", headers=candidate_headers)
+    assert candidate_dashboard.status_code == 200
+    dashboard = candidate_dashboard.json()
+    assert dashboard["analysis_count"] >= 1
+    assert dashboard["ranking"]["rank"] >= 1
+    assert dashboard["resume_history"]
+
+    profile = client.get(f"/api/admin/candidates/{candidate['id']}", headers=admin_headers)
+    assert profile.status_code == 200
+    assert "raw_text" not in profile.json()
+
+    new_users = client.get("/api/admin/users/new?query=t%40example.com", headers=admin_headers)
+    assert new_users.status_code == 200
+    assert any(item["id"] == candidate["id"] for item in new_users.json()["items"])
+
+    active_users = client.get("/api/admin/users/active?active_days=30", headers=admin_headers)
+    assert active_users.status_code == 200
+    assert any(item["id"] == candidate["id"] for item in active_users.json()["items"])
+
+    analytics = client.get("/api/admin/analytics?period=monthly", headers=admin_headers)
+    assert analytics.status_code == 200
+    assert len(analytics.json()["labels"]) == 12
+    assert len(analytics.json()["registrations"]) == 12
+
+    job = client.get("/api/jobs?limit=1").json()[0]
+    viewed = client.post(f"/api/jobs/{job['id']}/view", headers=candidate_headers)
+    assert viewed.status_code == 200
+    activity = client.get("/api/candidate/activity", headers=candidate_headers)
+    assert activity.status_code == 200
+    assert any(item["type"] == "job_view" for item in activity.json()["items"])

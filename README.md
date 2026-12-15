@@ -13,6 +13,7 @@ Developed as a Final Year Project Documentation and Implementation for the Depar
 - [System Architecture](#system-architecture)
 - [Technology Stack](#technology-stack)
 - [Requirements Checklist & Verification](#requirements-checklist--verification)
+- [AI Resume Builder](#ai-resume-builder)
 - [Prerequisites](#prerequisites)
 - [Installation & Local Setup](#installation--local-setup)
   - [Backend Setup](#1-backend-setup)
@@ -45,7 +46,7 @@ Job seekers frequently face high rejection rates due to unstructured resumes or 
 ## Key Features
 
 - **Document Parsing**: Robust PDF extraction with `pdfplumber`, DOCX extraction across paragraphs and layout tables with `python-docx`, and resilient multi-encoding text decoding.
-- **Flexible Resume Review**: Upload by drag-and-drop, paste resume text, review and edit the parsed skills, education, and experience, then download a text report.
+- **Flexible Resume Review**: Upload by drag-and-drop, paste resume text, review and edit the parsed skills, education, and experience, then download a formatted PDF analysis report with personalized job matches.
 - **Explained Job Fit**: View ranked job match scores with score bars and a skills gap showing matching, missing, and additional profile skills.
 - **Role-Specific Resume Tips**: See actionable suggestions for each vacancy based on missing skills, experience fit, and text similarity.
 - **Job Description Parsing**: Extract known taxonomy skills and explicit experience requirements from job text when creating or editing vacancies.
@@ -57,10 +58,16 @@ Job seekers frequently face high rejection rates due to unstructured resumes or 
 - **Skill Taxonomy Engine**: 79 canonical skills categorized into *Programming Languages*, *Web & Mobile*, *Databases*, *Data & AI*, *DevOps & Cloud*, *Engineering Practices*, and *Soft Skills*. Longest-phrase greedy matching prevents substrings collisions (e.g., "react native" before "react", "c++", "c#", "node.js").
 - **ATS Readiness Audit**: Interactive radial score gauge color-coded into Good (75-100), Fair (50-74), and Poor (<50), with 6 factor bars: Contact (15 pts), Sections (25 pts), Skill Richness (25 pts), Length (10 pts), Quantified Metrics (15 pts), and Action Verbs (10 pts).
 - **Candidate Portfolio**: Candidates can list, view, and delete their previously analyzed resumes with strict user-ownership enforcement.
+- **AI Resume Builder**: Candidates can create and import structured resumes, manage versions, select from eight templates, preview edits live, and export PDF or DOCX. AI writing is optional and requires both server-side provider configuration and per-request candidate consent.
+- **Resume Builder Administration**: Admins can manage template availability and configuration, view privacy-safe usage analytics, and control export and saved-document limits.
 - **Explainable Job Recommendations**: Top-N recommendations displaying individual fit sub-scores, green matched skill chips, and orange learning-gap badges.
 - **Search & Save Positions**: Search jobs by title, company, or location. Bookmark jobs to a personal saved list.
 - **Admin Management Portal**: Administrative interface to create, validate, and delete jobs. Automated canonical normalization of skills upon creation.
 - **Security by Default**: Salted `PBKDF2-HMAC-SHA256` hashing (200,000 iterations), constant-time digest comparison, 60-minute JWT bearer tokens, and SQLAlchemy parameterized queries.
+
+### AI Resume Builder provider configuration
+
+The AI writing provider is external by default (`RESUME_AI_PROCESSING_MODE=external`) and requires each candidate's current, explicitly saved consent before any writing request is sent. Consent records expire after one year and can be withdrawn from the Resume Builder. Set `RESUME_AI_PROCESSING_MODE=local` only when `RESUME_AI_BASE_URL` points to a local or private AI service that processes requests locally; in this mode the external-consent prompt is skipped and the provider authorization header is omitted. Review [the AI processing privacy notice](frontend/public/privacy-policy.html) and [data retention and consent notes](docs/data-retention-and-consent.md) for deployment considerations.
 
 ---
 
@@ -157,6 +164,8 @@ uvicorn app.main:app --reload --port 8000
 
 The interactive API documentation is accessible at: **`http://localhost:8000/docs`**.
 
+New resume builder ORM tables are added to the existing database at application startup. For a database that already has the core application tables and uses Alembic deployments, apply the included module migration from `backend` with `alembic upgrade head`.
+
 ### 2. Frontend Setup
 
 In a separate terminal window:
@@ -173,6 +182,25 @@ npm run dev
 ```
 
 Open your browser at: **`http://localhost:5173`**.
+
+### AI Resume Builder
+
+Candidates can open **AI Resume Builder** from the top navigation or Candidate Dashboard. Create a draft, import an analyzed resume, complete or reorder sections, pick a template, inspect the live preview, and save or download PDF/DOCX files. Saved versions can be restored. Imported content is a starting point and should be reviewed before export.
+
+The writing assistant does not fabricate candidate details. It keeps suggestions separate until the candidate accepts them. AI requests require an administrator-selected provider, a successful Test Connection, AI writing enablement, and candidate consent for external processing. Supported providers are OpenAI, Google Gemini, and local Ollama. Provider keys remain in backend environment variables; no key is sent to the browser or saved in the database. Configure the needed provider in the backend environment without committing secrets:
+
+```text
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your-google-ai-key
+GEMINI_MODEL=gemini-flash-latest
+AI_ENABLED=true
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=llama3.2
+```
+
+Only provide the key for the provider you use. `RESUME_AI_API_KEY`, `RESUME_AI_BASE_URL`, and `RESUME_AI_MODEL` remain supported for legacy OpenAI-compatible deployments. In **Builder Management**, admins select provider/model, run a server-side connection test, and enable or disable writing. Admins can also set saved-resume and document-size limits, enable/disable exports, and manage the eight built-in templates. The AI request limit defaults to 20 per candidate per hour.
+
+Resume builder endpoints use the existing JWT and role checks under `/api/resume-builder/*`; administration endpoints use `/api/admin/resume-builder/*`. Candidate resume reads, updates, restore, and exports are owner-scoped. PostgreSQL stores flexible resume snapshots as JSONB. The Alembic revision is in `backend/migrations/versions/20261213_01_resume_builder.py`.
 
 ---
 
@@ -253,6 +281,7 @@ tests/test_services.py::test_recommender_ranks_relevant_job_first PASSED
 | `PUT` | `/api/resumes/{id}/profile` | Owner | Save corrected skills, education, and experience |
 | `GET` | `/api/resumes` | Authenticated | List all uploaded resumes for the current user |
 | `GET` | `/api/resumes/{id}` | Owner | Retrieve single resume and full diagnostic report |
+| `GET` | `/api/resumes/{id}/report.pdf` | Owner | Download the analysis and current job recommendations as a PDF |
 | `DELETE`| `/api/resumes/{id}` | Owner | Delete resume from system |
 | `GET` | `/api/jobs` | Public | Search and list active vacancies (`?q=`, `?skip=`, `?limit=`) |
 | `GET` | `/api/jobs/{id}` | Public | Retrieve detailed job specifications |

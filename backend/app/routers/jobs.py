@@ -13,6 +13,7 @@ from ..security import get_current_user, require_admin
 from ..services.recommender import JobLike, recommend
 from ..services.skills import normalize
 from ..services.job_parser import parse_job_description
+from ..services.activity import record_activity
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -120,6 +121,16 @@ def get_recommendations(
             db.add(match)
         match.score = item["score"]
         match.explanation_json = explanation
+    if ranked:
+        record_activity(
+            db,
+            user.id,
+            "recommendations_generated",
+            entity_type="resume",
+            entity_id=resume.id,
+            summary=f"Generated {len(ranked)} job recommendations",
+            quantity=len(ranked),
+        )
     db.commit()
     return ranked
 
@@ -198,6 +209,7 @@ def save_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(ge
     exists = db.scalar(select(SavedJob).where(SavedJob.user_id == user.id, SavedJob.job_id == job_id))
     if not exists:
         db.add(SavedJob(user_id=user.id, job_id=job_id))
+        record_activity(db, user.id, "job_saved", entity_type="job", entity_id=job.id, summary=f"Saved {job.title}")
         db.commit()
     return {"saved": True, "job_id": job_id}
 
@@ -206,7 +218,10 @@ def save_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(ge
 def unsave_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     saved = db.scalar(select(SavedJob).where(SavedJob.user_id == user.id, SavedJob.job_id == job_id))
     if saved:
+        job = db.get(Job, job_id)
         db.delete(saved)
+        if job:
+            record_activity(db, user.id, "job_unsaved", entity_type="job", entity_id=job_id, summary=f"Removed {job.title} from saved jobs")
         db.commit()
     return {"saved": False, "job_id": job_id}
 
@@ -228,6 +243,16 @@ def get_job_detail(job_id: int, db: Session = Depends(get_db)):
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     return job
+
+
+@router.post("/{job_id}/view")
+def track_job_view(job_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    record_activity(db, user.id, "job_view", entity_type="job", entity_id=job.id, summary=f"Viewed {job.title}")
+    db.commit()
+    return {"tracked": True, "job_id": job.id}
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)

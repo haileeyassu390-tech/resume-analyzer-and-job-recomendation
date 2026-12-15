@@ -10,10 +10,17 @@ import JobSearch from "./components/JobSearch";
 import SavedJobs from "./components/SavedJobs";
 import AdminJobs from "./components/AdminJobs";
 import ResumeHistory from "./components/ResumeHistory";
+import ThemeControl from "./components/ThemeControl";
+import AdminDashboard from "./components/AdminDashboard";
+import CandidateDashboard from "./components/CandidateDashboard";
+import ResumeBuilder from "./components/ResumeBuilder";
+import ResumeBuilderAdmin from "./components/ResumeBuilderAdmin";
 import { LanguageProvider, useLanguage } from "./LanguageContext";
+import { ThemeProvider } from "./ThemeContext";
+import { PublicHome, PublicAuth, LegalPage } from "./PublicPages";
 
 export default function App() {
-  return <LanguageProvider><AppShell /></LanguageProvider>;
+  return <ThemeProvider><LanguageProvider><AppShell /></LanguageProvider></ThemeProvider>;
 }
 
 function AppShell() {
@@ -21,12 +28,25 @@ function AppShell() {
   const [token, setTokenState] = useState(getToken());
   const [user, setUser] = useState(getCachedUser());
   const [authReady, setAuthReady] = useState(!getToken());
-  const [activeTab, setActiveTab] = useState("analyzer"); // "analyzer" | "jobs" | "saved" | "admin"
+  const [activeTab, setActiveTab] = useState(() => getCachedUser() ? "dashboard" : "analyzer");
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isSignOutConfirmOpen, setIsSignOutConfirmOpen] = useState(false);
   const [activeResume, setActiveResume] = useState(null);
   const [userResumes, setUserResumes] = useState([]);
   const [savedCount, setSavedCount] = useState(0);
+  const [pathname, setPathname] = useState(window.location.pathname);
+
+  useEffect(() => {
+    const syncPath = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", syncPath);
+    return () => window.removeEventListener("popstate", syncPath);
+  }, []);
+
+  function navigate(path) {
+    window.history.pushState({}, "", path);
+    setPathname(new URL(path, window.location.origin).pathname);
+    window.scrollTo(0, 0);
+  }
 
   useEffect(() => {
     if (token) {
@@ -69,11 +89,14 @@ function AppShell() {
     setActiveResume(null);
     setSavedCount(0);
     setActiveTab("analyzer");
+    navigate("/");
   }
 
   function handleAuthSuccess(loggedInUser) {
     setUser(loggedInUser);
     setTokenState(getToken());
+    setActiveTab("dashboard");
+    navigate(loggedInUser.role === "admin" ? "/admin/dashboard" : "/candidate/dashboard");
   }
 
   function handleResumeAnalyzed(newResume) {
@@ -98,10 +121,27 @@ function AppShell() {
     return <div className="auth-loading" role="status">Checking your sign-in…</div>;
   }
 
+  const publicPaths = ["/", "/login", "/register", "/forgot-password", "/privacy-policy", "/terms"];
+  const requiredRole = pathname.startsWith("/admin/") ? "admin" : pathname.startsWith("/candidate/") ? "candidate" : null;
+  if (!user && !publicPaths.includes(pathname)) {
+    window.history.replaceState({}, "", "/login");
+    return <PublicAuth mode="login" navigate={navigate} onAuthSuccess={handleAuthSuccess} />;
+  }
+  if (user && requiredRole && requiredRole !== user.role) {
+    const destination = user.role === "admin" ? "/admin/dashboard" : "/candidate/dashboard";
+    window.history.replaceState({}, "", destination);
+    setPathname(destination);
+  }
+  if (!user && pathname === "/") return <PublicHome navigate={navigate} />;
+  if (!user && ["/login", "/register", "/forgot-password"].includes(pathname)) {
+    return <PublicAuth key={pathname} mode={pathname.slice(1)} navigate={navigate} onAuthSuccess={handleAuthSuccess} />;
+  }
+  if (!user && ["/privacy-policy", "/terms"].includes(pathname)) return <LegalPage page={pathname.slice(1)} navigate={navigate} />;
+
   if (!user) {
     return (
       <div className="app-container auth-page">
-        <header className="auth-brand"><span className="brand-text">HAJOBEMA</span><button className="language-toggle" onClick={toggleLanguage}>{language === "en" ? "አማርኛ" : "English"}</button></header>
+        <header className="auth-brand"><span className="brand-text">HAJOBEMA</span><div className="auth-brand-controls"><ThemeControl /><button className="language-toggle" onClick={toggleLanguage}>{language === "en" ? "አማርኛ" : "English"}</button></div></header>
         <AuthModal
           isOpen
           isRequired
@@ -127,6 +167,23 @@ function AppShell() {
       />
 
       <main>
+        {activeTab === "dashboard" && user.role === "admin" && (
+          <AdminDashboard onOpenJobs={() => setActiveTab("admin")} onOpenResumeBuilder={() => setActiveTab("builder-admin")} />
+        )}
+
+        {activeTab === "dashboard" && user.role === "candidate" && (
+          <CandidateDashboard
+            user={user}
+            onGoToAnalyzer={() => setActiveTab("analyzer")}
+            onGoToRecommendations={() => setActiveTab("recommendations")}
+            onGoToSaved={() => setActiveTab("saved")}
+            onGoToBuilder={() => setActiveTab("builder")}
+          />
+        )}
+
+        {activeTab === "builder" && user.role === "candidate" && <ResumeBuilder user={user} />}
+        {activeTab === "builder-admin" && user.role === "admin" && <ResumeBuilderAdmin />}
+
         {activeTab === "analyzer" && (
           <>
             <Hero />
@@ -228,6 +285,7 @@ function AppShell() {
         <p style={{ color: "var(--text-subtle)", fontSize: "0.8rem" }}>
           Department of Software Engineering, Mekdela Amba University • Hybrid Content-Based Filtering &amp; ATS Scoring
         </p>
+        <div className="footer-legal"><a href="/privacy-policy">Privacy Policy</a><a href="/terms">Terms of Service</a></div>
       </footer>
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { getRecommendations, saveJob, unsaveJob, listSavedJobs, submitRecommendationFeedback } from "../api";
+import { getRecommendations, saveJob, unsaveJob, listSavedJobs, submitRecommendationFeedback, trackJobView } from "../api";
 import ApplyButton from "./ApplyButton";
 import CompanyEmail from "./CompanyEmail";
 import SalaryRange from "./SalaryRange";
@@ -76,6 +76,11 @@ export default function Recommendations({ resumeId, canApply = true, onSavedChan
     } finally {
       setFeedbackBusyId(null);
     }
+  }
+
+  function openJobDetails(job) {
+    trackJobView(job.id).catch(() => {});
+    setSelectedJobModal(job);
   }
 
   function translateTip(tip) {
@@ -259,7 +264,7 @@ export default function Recommendations({ resumeId, canApply = true, onSavedChan
                     type="button"
                     className="btn-secondary"
                     style={{ fontSize: "0.85rem", padding: "0.45rem 0.85rem" }}
-                    onClick={() => setSelectedJobModal(job)}
+                    onClick={() => openJobDetails(job)}
                   >
                     View Details
                   </button>

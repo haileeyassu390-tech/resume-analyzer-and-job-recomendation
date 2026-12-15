@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db
 from .models import User
+from .services.activity import record_activity
 
 ITERATIONS = 200_000
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -52,6 +53,18 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     user = db.get(User, user_id)
     if user is None:
         raise credentials_error
+    now = datetime.now(timezone.utc)
+    last_activity = user.last_activity_at
+    if last_activity is None:
+        should_update_activity = True
+    else:
+        if last_activity.tzinfo is None:
+            last_activity = last_activity.replace(tzinfo=timezone.utc)
+        should_update_activity = (now - last_activity).total_seconds() >= 60
+    if should_update_activity:
+        user.last_activity_at = now
+        record_activity(db, user.id, "authenticated_activity", summary="Authenticated platform activity")
+        db.commit()
     return user
 
 

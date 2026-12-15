@@ -2,7 +2,8 @@
 from datetime import date, datetime, timezone
 from typing import List
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -10,6 +11,9 @@ from .database import Base
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+RESUME_JSON = JSON().with_variant(JSONB, "postgresql")
 
 
 class User(Base):
@@ -21,9 +25,11 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="candidate")  # candidate | admin
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
     resumes: Mapped[List["Resume"]] = relationship("Resume", back_populates="owner", cascade="all, delete-orphan")
     saved_jobs: Mapped[List["SavedJob"]] = relationship("SavedJob", back_populates="user", cascade="all, delete-orphan")
+    builder_resumes: Mapped[List["BuilderResume"]] = relationship("BuilderResume", back_populates="owner", cascade="all, delete-orphan")
 
 
 class Resume(Base):
@@ -133,3 +139,123 @@ class Feedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     match: Mapped["Match"] = relationship("Match", back_populates="feedback")
+
+
+class UserActivity(Base):
+    __tablename__ = "user_activity"
+    __table_args__ = (Index("ix_user_activity_user_created", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    activity_type: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class ResumeTemplate(Base):
+    __tablename__ = "resume_templates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    template_name: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    category: Mapped[str] = mapped_column(String(40), default="professional", index=True)
+    template_configuration: Mapped[dict] = mapped_column(RESUME_JSON, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class BuilderResume(Base):
+    __tablename__ = "builder_resumes"
+    __table_args__ = (Index("ix_builder_resumes_user_updated", "user_id", "updated_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    professional_title: Mapped[str] = mapped_column(String(160), default="")
+    personal_information: Mapped[dict] = mapped_column(RESUME_JSON, default=dict, nullable=False)
+    professional_summary: Mapped[str] = mapped_column(Text, default="")
+    education: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    experience: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    skills: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    projects: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    certifications: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    languages: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    additional_sections: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    section_order: Mapped[list] = mapped_column(RESUME_JSON, default=list, nullable=False)
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("resume_templates.id", ondelete="SET NULL"), nullable=True)
+    appearance: Mapped[dict] = mapped_column(RESUME_JSON, default=dict, nullable=False)
+    completion_percentage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    source_resume_id: Mapped[int | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    owner: Mapped["User"] = relationship("User", back_populates="builder_resumes")
+    template: Mapped["ResumeTemplate | None"] = relationship("ResumeTemplate")
+    versions: Mapped[List["ResumeVersion"]] = relationship("ResumeVersion", back_populates="resume", cascade="all, delete-orphan", order_by="ResumeVersion.version_number")
+
+
+class ResumeVersion(Base):
+    __tablename__ = "resume_versions"
+    __table_args__ = (UniqueConstraint("resume_id", "version_number", name="uq_resume_version_number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resume_id: Mapped[int] = mapped_column(ForeignKey("builder_resumes.id", ondelete="CASCADE"), index=True, nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    resume_snapshot: Mapped[dict] = mapped_column(RESUME_JSON, nullable=False)
+    change_description: Mapped[str] = mapped_column(String(240), default="Saved version")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    resume: Mapped["BuilderResume"] = relationship("BuilderResume", back_populates="versions")
+
+
+class AIResumeRequest(Base):
+    __tablename__ = "ai_resume_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    resume_id: Mapped[int | None] = mapped_column(ForeignKey("builder_resumes.id", ondelete="SET NULL"), nullable=True)
+    request_type: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(80), default="openai-compatible")
+    model: Mapped[str] = mapped_column(String(120), default="configured")
+    status: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    processing_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ResumeExport(Base):
+    __tablename__ = "resume_exports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resume_id: Mapped[int] = mapped_column(ForeignKey("builder_resumes.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    export_format: Mapped[str] = mapped_column(String(12), nullable=False)
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("resume_templates.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ResumeBuilderSetting(Base):
+    __tablename__ = "resume_builder_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    setting_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    setting_value: Mapped[dict] = mapped_column(RESUME_JSON, default=dict, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class ExternalAIConsent(Base):
+    """Append-only grant/revocation history for external AI processing."""
+    __tablename__ = "external_ai_consents"
+    __table_args__ = (Index("ix_external_ai_consents_user_created", "user_id", "created_at", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    consent_status: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

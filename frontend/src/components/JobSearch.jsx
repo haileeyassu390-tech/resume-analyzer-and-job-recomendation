@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { listJobs, saveJob, unsaveJob, listSavedJobs, getSkillTrends } from "../api";
+import { listJobs, saveJob, unsaveJob, listSavedJobs, getSkillTrends, trackJobView } from "../api";
 import ApplyButton from "./ApplyButton";
 import CompanyEmail from "./CompanyEmail";
 import SalaryRange from "./SalaryRange";
@@ -47,6 +47,11 @@ export default function JobSearch({ authed, canApply = true, onPromptLogin, onSa
   function handleSearchSubmit(e) {
     e.preventDefault();
     fetchJobs(query);
+  }
+
+  function openJob(job) {
+    if (authed) trackJobView(job.id).catch(() => {});
+    setSelectedJob(job);
   }
 
   async function handleToggleSave(jobId) {
@@ -172,7 +177,7 @@ export default function JobSearch({ authed, canApply = true, onPromptLogin, onSa
                     type="button"
                     className="btn-secondary"
                     style={{ fontSize: "0.85rem", padding: "0.45rem 0.85rem" }}
-                    onClick={() => setSelectedJob(job)}
+                    onClick={() => openJob(job)}
                   >
                     {t("View Description")}
                   </button>

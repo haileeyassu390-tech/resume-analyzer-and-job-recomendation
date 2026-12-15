@@ -3,6 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        let mode = "light";
+        try {
+          const saved = localStorage.getItem("hajobema_theme");
+          if (["light", "dark"].includes(saved)) mode = saved;
+        } catch {}
+        document.documentElement.dataset.theme = mode;
+        document.documentElement.style.colorScheme = mode;
+      })();
+    </script>
     <title>HAJOBEMA | Intelligent Resume Analyzer & ATS Job Recommender</title>
     <meta name="description" content="Automated Resume Parsing, ATS Scoring, and Personalized Job Recommendation System using Natural Language Processing and Hybrid Content-Based Filtering." />
     <link rel="preconnect" href="https://fonts.googleapis.com">

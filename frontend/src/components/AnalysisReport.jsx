@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { updateResumeProfile } from "../api";
+import { downloadResumeReport as requestResumeReport, updateResumeProfile } from "../api";
 import { useLanguage } from "../LanguageContext";
 
 export default function AnalysisReport({ resume, onGoToRecommendations, onProfileSaved }) {
@@ -7,6 +7,8 @@ export default function AnalysisReport({ resume, onGoToRecommendations, onProfil
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
   const [profile, setProfile] = useState({ skills: [], education: [], experience_years: 0 });
   const [skillsText, setSkillsText] = useState("");
   const [educationText, setEducationText] = useState("");
@@ -43,24 +45,16 @@ export default function AnalysisReport({ resume, onGoToRecommendations, onProfil
     }
   }
 
-  function downloadReport() {
-    const report = [
-      t("RESUME ANALYSIS REPORT"),
-      `${t("File:")} ${resume.filename}`,
-      `${t("ATS score:")} ${resume.ats_score}/100`,
-      `${t("Experience:")} ${resume.experience_years} ${t("years")}`,
-      `${t("Skills:")} ${(resume.skills || []).join(", ") || t("None detected")}`,
-      `${t("Education:")} ${(resume.education || []).join("; ") || t("None detected")}`,
-      "",
-      t("IMPROVEMENT TIPS"),
-      ...(resume.analysis?.suggestions || []).map((tip) => `- ${t(tip)}`),
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([report], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `resume-report-${resume.id}.txt`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function downloadReport() {
+    setReportLoading(true);
+    setReportError("");
+    try {
+      await requestResumeReport(resume.id);
+    } catch (err) {
+      setReportError(err.message || "Could not generate the PDF report.");
+    } finally {
+      setReportLoading(false);
+    }
   }
 
   const { ats_score, experience_years, skills, education, analysis, filename } = resume;
@@ -107,7 +101,9 @@ export default function AnalysisReport({ resume, onGoToRecommendations, onProfil
           </p>
         </div>
         <div className="report-actions">
-          <button type="button" className="btn-outline" onClick={downloadReport}>{t("Download Report")}</button>
+          <button type="button" className="btn-outline" onClick={downloadReport} disabled={reportLoading} aria-busy={reportLoading}>
+            {reportLoading ? <><span className="spinner" aria-hidden="true" /> {t("Generating PDF…")}</> : t("Download Report")}
+          </button>
           {onGoToRecommendations && (
             <button className="btn-primary" onClick={onGoToRecommendations}>
               {t("Next: Job Recommendations →")}
@@ -115,6 +111,7 @@ export default function AnalysisReport({ resume, onGoToRecommendations, onProfil
           )}
         </div>
       </div>
+      {reportError && <p className="form-error" role="alert">{reportError}</p>}
 
       <div className="profile-editor">
         <div className="profile-editor-heading">
@@ -332,7 +329,7 @@ export default function AnalysisReport({ resume, onGoToRecommendations, onProfil
             <div className="skill-category-title">{t("Education Credentials")}</div>
             <div className="chip-container">
               {education.map((deg, i) => (
-                <span key={i} className="chip" style={{ background: "rgba(6, 182, 212, 0.12)", borderColor: "rgba(6, 182, 212, 0.3)", color: "#38bdf8" }}>
+                <span key={i} className="chip chip-education">
                   {deg}
                 </span>
               ))}

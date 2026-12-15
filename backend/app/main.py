@@ -6,14 +6,21 @@ from sqlalchemy import inspect, text
 
 from .config import settings
 from .database import Base, engine
-from .routers import auth, jobs, resumes
+from .routers import auth, dashboards, jobs, resumes, resume_builder
 
 Base.metadata.create_all(bind=engine)
 
 # Add salary columns to existing databases as well as newly created tables.
 job_columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
 resume_columns = {column["name"] for column in inspect(engine).get_columns("resumes")}
+user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
+user_indexes = {index["name"] for index in inspect(engine).get_indexes("users")}
 with engine.begin() as connection:
+    if "last_activity_at" not in user_columns:
+        activity_datetime_type = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+        connection.execute(text(f"ALTER TABLE users ADD COLUMN last_activity_at {activity_datetime_type}"))
+    if "ix_users_last_activity_at" not in user_indexes:
+        connection.execute(text("CREATE INDEX ix_users_last_activity_at ON users (last_activity_at)"))
     if "salary_min" not in job_columns:
         connection.execute(text("ALTER TABLE jobs ADD COLUMN salary_min FLOAT"))
     if "salary_max" not in job_columns:
@@ -49,8 +56,13 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(auth.public_router)
 app.include_router(resumes.router)
 app.include_router(jobs.router)
+app.include_router(dashboards.admin_router)
+app.include_router(dashboards.candidate_router)
+app.include_router(resume_builder.router)
+app.include_router(resume_builder.admin_router)
 
 
 @app.get("/api/health", tags=["system"])

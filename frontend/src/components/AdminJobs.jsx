@@ -197,7 +197,7 @@ export default function AdminJobs() {
               </thead>
               <tbody>
                 {jobs.map((job) => (
-                  <tr key={job.id} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.04)" }}>
+                  <tr key={job.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                     <td style={{ padding: "0.75rem", fontWeight: 600, color: "var(--text-bright)" }}>
                       {job.title}
                     </td>

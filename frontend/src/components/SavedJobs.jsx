@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { listSavedJobs, unsaveJob } from "../api";
+import { listSavedJobs, unsaveJob, trackJobView } from "../api";
 import ApplyButton from "./ApplyButton";
 import CompanyEmail from "./CompanyEmail";
 import SalaryRange from "./SalaryRange";
@@ -26,6 +26,11 @@ export default function SavedJobs({ canApply = true, onSavedChange, onGoToAnalyz
     } finally {
       setLoading(false);
     }
+  }
+
+  function openJobDetails(job) {
+    trackJobView(job.id).catch(() => {});
+    setSelectedJob(job);
   }
 
   async function handleRemove(jobId) {
@@ -108,7 +113,7 @@ export default function SavedJobs({ canApply = true, onSavedChange, onGoToAnalyz
                   type="button"
                   className="btn-secondary"
                   style={{ fontSize: "0.85rem", padding: "0.45rem 0.85rem" }}
-                  onClick={() => setSelectedJob(job)}
+                  onClick={() => openJobDetails(job)}
                 >
                   {t("View Details")}
                 </button>

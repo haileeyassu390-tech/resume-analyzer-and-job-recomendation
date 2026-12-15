@@ -1,5 +1,6 @@
 import React from "react";
 import { useLanguage } from "../LanguageContext";
+import ThemeControl from "./ThemeControl";
 
 export default function Navbar({ user, activeTab, setActiveTab, onOpenAuth, onLogout, savedCount = 0, hasResume = false, language, onToggleLanguage }) {
   const { t } = useLanguage();
@@ -21,6 +22,24 @@ export default function Navbar({ user, activeTab, setActiveTab, onOpenAuth, onLo
       </div>
 
       <nav className="nav-links">
+        {user?.role === "candidate" && (
+          <button className={`nav-tab ${activeTab === "builder" ? "active" : ""}`} onClick={() => setActiveTab("builder")}>
+            <span aria-hidden="true">▤ </span>AI Resume Builder
+          </button>
+        )}
+        {user?.role === "admin" && (
+          <button className={`nav-tab ${activeTab === "builder-admin" ? "active" : ""}`} onClick={() => setActiveTab("builder-admin")}>
+            <span aria-hidden="true">▤ </span>Builder Management
+          </button>
+        )}
+        {user && (
+          <button
+            className={`nav-tab ${activeTab === "dashboard" ? "active" : ""}`}
+            onClick={() => setActiveTab("dashboard")}
+          >
+            {t("Dashboard")}
+          </button>
+        )}
         <button
           className={`nav-tab ${activeTab === "analyzer" ? "active" : ""}`}
           onClick={() => setActiveTab("analyzer")}
@@ -61,6 +80,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onOpenAuth, onLo
       </nav>
 
       <div className="nav-user">
+        <ThemeControl />
         <button className="language-toggle" type="button" onClick={onToggleLanguage} aria-label={language === "en" ? "Switch language to Amharic" : "ቋንቋውን ወደ እንግሊዝኛ ቀይር"}>
           {language === "en" ? "አማርኛ" : "English"}
         </button>
