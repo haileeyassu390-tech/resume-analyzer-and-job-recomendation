@@ -32,14 +32,18 @@ class Settings(BaseSettings):
     ollama_model: str = Field(default="llama3.2", validation_alias=AliasChoices("OLLAMA_MODEL", "ollama_model"))
     resume_ai_timeout_seconds: int = 45
     resume_ai_requests_per_hour: int = 20
-    allowed_origins: Union[List[str], str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    allowed_origins: Union[List[str], str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://resume-analyzer-and-job-recomendation.onrender.com",
+    ]
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
     smtp_password: str | None = None
     smtp_from_email: str | None = None
     smtp_starttls: bool = True
-    public_app_url: str = "http://localhost:5173"
+    public_app_url: str = "https://resume-analyzer-and-job-recomendation.onrender.com"
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
